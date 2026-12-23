@@ -269,7 +269,7 @@ describe("ce-pov cross-model route safety", () => {
 
   test.each([
     ["codex", "--model gpt-6.1-sol codex exec", ["--config-option mode=read-only", "--config-option reasoning_effort=high"]],
-    ["claude", "--model claude-opus-5-5 claude exec", ["--config-option mode=default", "--config-option effort=high", "--allowed-tools Read,Glob,Grep,WebSearch,WebFetch --max-turns 15"]],
+    ["claude", "--model claude-opus-5-6 claude exec", ["--config-option mode=default", "--config-option effort=high", "--allowed-tools Read,Glob,Grep,WebSearch,WebFetch --max-turns 15"]],
     ["grok-cli", "--model grok-4.7 grok-build exec", ["--config-option reasoning_effort=xhigh"]],
     ["grok-cursor", "--model grok-4.7[context=256k,reasoning_effort=high,fast=true] cursor exec", ["--config-option mode=ask"]],
     ["cursor", "--non-interactive-permissions deny cursor exec", ["--config-option mode=ask"]],
@@ -354,8 +354,8 @@ describe("ce-pov output gate and receipts", () => {
     ["grok-cli", "codex", { modelId: "grok-4.7" }, "grok-4.7", false],
     ["claude", "codex", { quota: { model_usage: [
       { model: "claude-haiku-4-5", token_count: { totalTokens: 5000 } },
-      { model: "claude-opus-5-5-20260801", token_count: { totalTokens: 100 } },
-    ] } }, "claude-opus-5-5-20260801", false],
+      { model: "claude-opus-5-6-20261201", token_count: { totalTokens: 100 } },
+    ] } }, "claude-opus-5-6-20261201", false],
     ["grok-cursor", "codex", { modelId: "grok-4.7[context=256k,reasoning_effort=high,fast=true]" }, "grok-4.7[context=256k,reasoning_effort=high,fast=true]", false],
     ["codex", "claude", { quota: { model_usage: [{ model: "gpt-5.5", token_count: { totalTokens: 10 } }] } }, "gpt-5.5", true],
   ])("an end_turn %s reply is published with model_actual from the adapter's _meta", (route, host, meta, actual, mismatch) => {
@@ -467,7 +467,7 @@ describe("ce-pov output gate and receipts", () => {
 
   test("normalizes a reply split across message chunks with route and served-model receipts", () => {
     const text = pov()
-    const meta = { quota: { model_usage: [{ model: "claude-opus-5-5-20260801", token_count: { totalTokens: 10 } }] } }
+    const meta = { quota: { model_usage: [{ model: "claude-opus-5-6-20261201", token_count: { totalTokens: 10 } }] } }
     const { env } = sandbox(["claude"], acpStream({ text: [text.slice(0, 40), text.slice(40)], meta }))
     const dir = runDir()
     const result = run(["codex", "claude", payload(), dir], dir, env)
@@ -478,8 +478,8 @@ describe("ce-pov output gate and receipts", () => {
       cross_model_target: "claude",
       cross_model_harness: "claude",
       serving_family: "claude",
-      model_requested: "claude-opus-5-5",
-      model_actual: "claude-opus-5-5-20260801",
+      model_requested: "claude-opus-5-6",
+      model_actual: "claude-opus-5-6-20261201",
       independence_verified: true,
       position: "Choose A",
       reasoning: "Lower correction cost",
@@ -841,7 +841,7 @@ describe("ce-pov acpx transport preflight and launch", () => {
   test("an unknown model is a route pre-egress failure naming the available models", () => {
     const sb = sandbox(["claude"], path.join(STREAMS, "unknown-model"))
     const dir = runDir()
-    const result = run(["codex", "claude", payload(), dir], dir, sb.env)
+    const result = run(["codex", "claude", payload(), dir], dir, { ...sb.env, CROSS_MODEL_MODEL_OVERRIDE_TARGET: "claude", CROSS_MODEL_MODEL_OVERRIDE: "claude-opus-5-6" })
     expect(result.code).toBe(0)
     expect(result.stderr).toMatch(/transport unavailable \(pre-egress, route\): Cannot apply --model .*Available models: stub-model-a, stub-model-b/)
     expect(calls(sb)).toBe(1)
@@ -850,6 +850,24 @@ describe("ce-pov acpx transport preflight and launch", () => {
 })
 
 const ANTIGRAVITY_BINS = ["agy_acp_server.par", "localharness_external"]
+function agyAcpStream(text: string, model = "gemini-4-neon", base = path.join(temp("pov-stream-"), "s")) {
+  const rpc = (body: Record<string, unknown>) => JSON.stringify({ jsonrpc: "2.0", ...body })
+  const sessionId = "stub-agy-session-1"
+  writeFileSync(`${base}.stdout`, [
+    rpc({ id: 0, method: "initialize", params: { protocolVersion: 1, clientInfo: { name: "acpx", version: ACPX_PIN } } }),
+    rpc({ id: 0, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.23" }, authMethods: [] } }),
+    rpc({ id: 1, method: "session/new", params: { cwd: "/tmp/cwd", mcpServers: [] } }),
+    rpc({ id: 1, result: { sessionId, configOptions: [{ id: "model", type: "select", currentValue: model }] } }),
+    rpc({ id: 2, method: "session/set_config_option", params: { sessionId, configId: "thought_level", value: "high" } }),
+    rpc({ id: 2, result: { configOptions: [{ id: "model", type: "select", currentValue: model }] } }),
+    rpc({ id: 3, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text: "Review the subject." }] } }),
+    rpc({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Checking." } } } }),
+    rpc({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } }),
+    rpc({ id: 3, result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } } }),
+  ].join("\n") + "\n")
+  writeFileSync(`${base}.exit`, "0\n")
+  return base
+}
 // What acpx@0.19.4 prints when --model names a model the session did not
 // advertise: the session opens, then the run ends before any prompt is sent.
 function unadvertisedStream(model: string, available: string, base: string) {
@@ -916,12 +934,19 @@ describe("ce-pov codex account catalog (#2074)", () => {
 })
 
 describe("ce-pov antigravity route", () => {
-  test("--emit-adapter antigravity requests Argon read-only at thinking_level=high with a private GEMINI_HOME", () => {
-    const command = emit("antigravity")
+  test("--emit-adapter antigravity requests Argon read-only at thought_level=high with a private GEMINI_HOME (and thinking_level for legacy runtime)", () => {
+    const command = emit("antigravity", sandbox(["agy"]).env)
     expect(command).toContain(`npx -y --package ${ACPX_RANGE} -- env -u npm_config_package acpx --cwd`)
     expect(command).toStartWith("env -u GEMINI_API_KEY -u GOOGLE_API_KEY")
     expect(command).toContain("GEMINI_HOME=<gemini-home>")
-    expect(command).toContain("--approve-reads --non-interactive-permissions deny --model gemini-4-argon antigravity exec --config-option mode=default --config-option thinking_level=high")
+    expect(command).toContain("--approve-reads --non-interactive-permissions deny --model gemini-4-argon --agent <agy-acp-wrapper> exec --config-option mode=default --config-option thought_level=high")
+    expect(command).not.toContain("ANTIGRAVITY_HARNESS_PATH=")
+    const emptyPathCmd = emit("antigravity", sandbox([]).env)
+    expect(emptyPathCmd).toContain("--approve-reads --non-interactive-permissions deny --model gemini-4-argon --agent <agy-acp-wrapper> exec --config-option mode=default --config-option thought_level=high")
+    expect(emptyPathCmd).not.toContain("ANTIGRAVITY_HARNESS_PATH=")
+    const legacyCmd = emit("antigravity", sandbox(ANTIGRAVITY_BINS).env)
+    expect(legacyCmd).toContain("ANTIGRAVITY_HARNESS_PATH=")
+    expect(legacyCmd).toContain("--approve-reads --non-interactive-permissions deny --model gemini-4-argon antigravity exec --config-option mode=default --config-option thinking_level=high")
   })
 
   test("Argon unoffered falls back to Flash, and the non-final retry reuses Flash without another Argon attempt", () => {
@@ -1006,6 +1031,22 @@ describe("ce-pov antigravity route", () => {
       expect(result.files.includes("pov-antigravity.json")).toBe(allowed)
       expect(calls(sb)).toBe(allowed ? 1 : 0)
     }
+  })
+
+  test("native agy falls back once to gemini-4-neon when Flash is absent and verifies model_actual", () => {
+    const base = path.join(temp("pov-stream-"), "s")
+    unadvertisedStream("gemini-4-argon", "gemini-4-neon, gemini-4-carbon", `${base}.1`)
+    agyAcpStream(pov(), "gemini-4-neon", `${base}.2`)
+    const sb = sandbox(["agy"], base)
+    const dir = runDir()
+    const result = run(["claude", "antigravity", payload(), dir], dir, sb.env)
+    expect(calls(sb)).toBe(2)
+    expect(result.stderr).toContain("falling back to gemini-4-neon")
+    expect(argv(sb)).toContain("thought_level=high")
+    const out = published(dir, "antigravity")
+    expect(out.model_requested).toBe("gemini-4-neon")
+    expect(out.model_actual).toBe("gemini-4-neon")
+    expect(out.independence_verified).toBe(true)
   })
 })
 
@@ -1189,5 +1230,34 @@ describe("ce-pov fixed route and egress allowlist", () => {
     const persona = readFileSync(path.join(__dirname, "../../skills/ce-pov/references/agents/pov-peer.md"), "utf8")
     expect(persona).toContain("public subject-level terms")
     expect(persona).toContain("Never place repository-derived")
+  })
+})
+
+
+describe("Claude peer falls back from Opus 5.6 to Opus 5.5", () => {
+  const claudeRun = (base: string, env: Record<string, string> = {}) => {
+    const sb = sandbox(["claude"], base)
+    const dir = runDir()
+    const r = run(["codex", "claude", payload(), dir], dir, { ...sb.env, ...env })
+    return { sb, dir, r }
+  }
+
+  test("a CLI that does not offer claude-opus-5-6 retries once on claude-opus-5-5 before any prompt", () => {
+    const base = path.join(temp("pov-stream-"), "s")
+    unadvertisedStream("claude-opus-5-6", "claude-opus-5-5, claude-sonnet-5-5", `${base}.1`)
+    acpStream({ text: pov() }, `${base}.2`)
+    const { sb, dir, r } = claudeRun(base)
+    expect(calls(sb)).toBe(2)
+    expect(r.stderr).toContain("Claude does not offer claude-opus-5-6 on this account; falling back to claude-opus-5-5")
+    expect(argv(sb).join(" ")).toContain("--model claude-opus-5-5")
+    expect(published(dir, "claude").model_requested).toBe("claude-opus-5-5")
+  })
+
+  test("a configured claude model stays exact", () => {
+    const base = path.join(temp("pov-stream-"), "s")
+    unadvertisedStream("claude-opus-5-6", "claude-opus-5-5", `${base}.1`)
+    const { sb, r } = claudeRun(base, { CROSS_MODEL_MODEL_OVERRIDE_TARGET: "claude", CROSS_MODEL_MODEL_OVERRIDE: "claude-opus-5-6" })
+    expect(calls(sb)).toBe(1)
+    expect(r.stderr).not.toContain("falling back")
   })
 })
