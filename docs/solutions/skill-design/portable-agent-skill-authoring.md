@@ -18,7 +18,7 @@ tags:
   - protocol
   - judgment
   - skill-eval
-last_updated: 2026-11-09
+last_updated: 2026-11-30
 ---
 
 # Portable Agent Skill Authoring
@@ -282,7 +282,7 @@ Diagnose before rewriting a path. Trace the skill-to-launcher, shell-to-launcher
 
 ### Temp directories
 
-Choose by whether anything must rediscover the directory without being handed its path. A later invocation that resumes state, attaches to a live session, or polls a job it did not start needs a known root, so create that directory under the scratch-root preamble copied from a shipped skill. A directory whose absolute path is passed to everything that uses it, including a worker the run starts and later polls, may be a unique `mktemp -d "${TMPDIR:-/tmp}/<name>-XXXXXX"`: it is created private (0700) and atomically, so the scratch root adds no privacy. Never use a fixed name or a name from an optional tool such as `openssl`; two runs then share a path, or a missing tool collapses every run onto one.
+Choose by whether anything must rediscover the directory without being handed its path. A later invocation that resumes state, attaches to a live session, or polls a job it did not start needs a known root, so create that directory under the scratch-root preamble copied from a shipped skill. A directory whose absolute path is passed to everything that uses it, including a worker the run starts and later polls, may be a unique `mktemp -d "${TMPDIR:-/tmp}/<name>-XXXXXX"`: it is created private (0700) and atomically, so the scratch root adds no privacy. When that path leaves Bash as text, printed for the agent's file tools or written into a subagent brief or a prompt file, convert it with `cygpath -m` when `cygpath` exists: Git Bash rewrites a `/tmp` path only when it is an argument to a native program, and native tools that receive it as text resolve it to `<current drive>:\tmp` (#2180). Never use a fixed name or a name from an optional tool such as `openssl`; two runs then share a path, or a missing tool collapses every run onto one.
 
 ## Make authority proportional to risk
 
@@ -389,6 +389,8 @@ Prioritize:
 
 Do not imply a full model-by-harness suite for every edit. Choose fixtures tied to the biggest gotchas in the change.
 
+Check how changed prose reads before paying for a behavioral eval of it: fresh agents across hosts, not told the intended reading, say what they would do, and the author compares that with the intent. It catches misreadings early and cheaply, such as a soft numeric target read as a hard cap or an offer read as a mandate. The read-back produces only the agents' descriptions, not their actions, so it does not replace a behavioral eval and does not count as one. `ce-skill-work`'s `references/evaluate.md` carries the procedure.
+
 Use fresh context for behavioral prose evaluation. Verify that every callable copy of each workflow skill matches the frozen source in the actual host workspace, including sibling skills reached through native invocation. Record the resolved paths and content hashes. A fresh session can still load an older project-local copy after reading an updated bundle; some harnesses also cache skills at session start. Keep historical source being reviewed separate from the workflow skills executing the review.
 
 For side-effecting skills, evaluate in layers:
@@ -465,6 +467,7 @@ Measure the outcome the skill exists to improve, not proxy volume:
 - [ ] Unproven enhancements are considerations.
 - [ ] The smallest supported change is preferred.
 - [ ] Mechanical contracts are tested deterministically.
+- [ ] Changed prose was read back by fresh agents on more than one model before the behavioral eval.
 - [ ] Targeted behavioral fixtures cover the biggest portability risks.
 - [ ] Both weaker-model insurance and strong-model regression are considered.
 
